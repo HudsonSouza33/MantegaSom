@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pedir Música</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <style>
+        body { background: #121212; color: #fff; font-family: 'Roboto', sans-serif; padding: 15px; text-align: center; }
+        input { width: 100%; padding: 15px; border-radius: 25px; border: none; background: #333; color: white; margin-bottom: 15px; font-size: 16px; outline: none; box-sizing: border-box; }
+        .btn { width: 100%; padding: 15px; border-radius: 25px; border: none; font-weight: bold; cursor: pointer; font-size: 16px; margin-top: 10px; }
+        .btn-busca { background: #e91e63; color: white; }
+        .btn-vip { background: linear-gradient(45deg, #FFD700, #FFA500); color: #000; margin-bottom: 10px; }
+        .btn-gratis { background: #444; color: #ddd; }
+        #lista-resultados { margin-top: 20px; text-align: left; display: none; }
+        .video-card { display: flex; background: #222; margin-bottom: 15px; border-radius: 10px; overflow: hidden; cursor: pointer; border: 1px solid #333; }
+        .video-card img { width: 120px; object-fit: cover; }
+        .video-info { padding: 10px; display: flex; flex-direction: column; justify-content: center; }
+        .video-title { font-size: 0.9em; font-weight: bold; margin-bottom: 5px; }
+        .video-channel { font-size: 0.8em; color: #aaa; }
+        #area-confirmacao { display: none; background: #222; padding: 20px; border-radius: 15px; border: 1px solid #444; margin-top: 20px; }
+    </style>
+</head>
+<body>
+    <div id="painel-busca">
+        <h1 style="margin-bottom: 5px;">🎵Mantega Som🎵</h1>
+        <p style="color: #777; font-size: 0.9em; margin-bottom: 20px;">Peça sua música favorita</p>
+        <input type="text" id="query" placeholder="Nome da música ou artista..." onkeypress="if(event.key === 'Enter') buscar()">
+        <button class="btn btn-busca" onclick="buscar()">🔍 BUSCAR</button>
+    </div>
+
+    <div id="lista-resultados"></div>
+
+    <div id="area-confirmacao">
+        <h3>Você escolheu:</h3>
+        <p id="titulo-escolhido" style="font-weight: bold; color: #4caf50;"></p>
+        <button class="btn btn-vip" onclick="enviar(true)">👑 Tocar AGORA (VIP)</button>
+        <button class="btn btn-gratis" onclick="enviar(false)">⏳ Fila Normal (Grátis)</button>
+        <button class="btn" style="background: transparent; color: #888;" onclick="voltarParaLista()">Cancelar</button>
+    </div>
+
+    <script>
+        const socket = io();
+        let videoSelecionado = {};
+
+        async function buscar() {
+            const q = document.getElementById('query').value;
+            if(!q) return alert("Digite algo!");
+            document.getElementById('lista-resultados').innerHTML = '<p style="text-align:center;">Buscando...</p>';
+            document.getElementById('lista-resultados').style.display = 'block';
+            document.getElementById('area-confirmacao').style.display = 'none';
+
+            try {
+                const res = await fetch('/buscar', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({query: q}) });
+                const data = await res.json();
+                if(data.sucesso) renderizarLista(data.lista);
+                else { alert("Nada encontrado!"); document.getElementById('lista-resultados').style.display = 'none'; }
+            } catch (e) { alert("Erro na conexão"); }
+        }
+
+        function renderizarLista(lista) {
+            const divLista = document.getElementById('lista-resultados');
+            divLista.innerHTML = "";
+            lista.forEach(video => {
+                const card = document.createElement('div'); card.className = 'video-card';
+                card.onclick = () => selecionarVideo(video);
+                card.innerHTML = `<img src="${video.thumb}"><div class="video-info"><div class="video-title">${video.titulo}</div><div class="video-channel">${video.canal}</div></div>`;
+                divLista.appendChild(card);
+            });
+        }
+
+        function selecionarVideo(video) {
+            videoSelecionado = video;
+            document.getElementById('painel-busca').style.display = 'none';
+            document.getElementById('lista-resultados').style.display = 'none';
+            document.getElementById('area-confirmacao').style.display = 'block';
+            document.getElementById('titulo-escolhido').innerText = video.titulo;
+        }
+
+        function voltarParaLista() {
+            document.getElementById('painel-busca').style.display = 'block';
+            document.getElementById('lista-resultados').style.display = 'block';
+            document.getElementById('area-confirmacao').style.display = 'none';
+        }
+
+        function enviar(isVip) {
+            if(isVip && !confirm("Confirmar pagamento VIP?")) return;
+            socket.emit('enviar_escolha', { video_id: videoSelecionado.id, titulo: videoSelecionado.titulo, vip: isVip });
+        }
+
+        socket.on('status', (data) => {
+            alert(data.msg);
+            if(data.tipo === 'sucesso' && !videoSelecionado.vip) location.reload();
+            else { document.getElementById('area-confirmacao').style.display = 'none'; document.getElementById('painel-busca').style.display = 'block'; document.getElementById('query').value = ""; }
+        });
+        
+        socket.on('liberar_usuario', () => { localStorage.removeItem('ja_escolheu'); location.reload(); });
+    </script>
+</body>
+</html>

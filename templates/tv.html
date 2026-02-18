@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Jukebox TV</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <style>
+        body { margin: 0; background: #000; color: #fff; font-family: 'Segoe UI', sans-serif; display: flex; height: 100vh; overflow: hidden; }
+        #player-container { flex: 3; display: flex; flex-direction: column; height: 100%; }
+        #player { flex-grow: 1; width: 100%; height: 100%; border: none; }
+        
+        #sidebar { flex: 1; background: #111; padding: 20px; border-left: 2px solid #333; display: flex; flex-direction: column; box-shadow: -5px 0 20px rgba(0,0,0,0.8); overflow-y: auto; }
+        
+        #tocando-agora { background: #222; padding: 15px; border-radius: 8px; border-left: 5px solid #4caf50; margin-bottom: 20px; animation: pulse 2s infinite; display: none; }
+        
+        h3 { margin: 15px 0 5px 0; font-size: 1em; text-transform: uppercase; border-bottom: 1px solid #333; padding-bottom: 5px; color: #888; }
+        
+        .musica-item { padding: 10px; font-size: 0.9em; display: flex; align-items: center; margin-bottom: 5px; border-radius: 4px; background: #1a1a1a; }
+        .item-vip { background: linear-gradient(90deg, #ffd70033 0%, transparent 100%); color: #ffd700; border-left: 3px solid #ffd700; font-weight: bold; }
+        .item-vip:before { content: "👑"; margin-right: 8px; }
+        .item-comum { color: #ccc; }
+        .item-comum:before { content: "🎵"; margin-right: 8px; opacity: 0.5; }
+
+        /* TELA DE INÍCIO (Autoplay Fix) */
+        #overlay-inicio { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: #000; z-index: 9999; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; }
+        .btn-start { padding: 20px 40px; font-size: 2em; background: #4caf50; color: white; border: none; border-radius: 50px; box-shadow: 0 0 20px #4caf50; animation: pulsar 1.5s infinite; cursor: pointer; }
+        @keyframes pulsar { 0% { transform: scale(1); } 50% { transform: scale(1.1); } 100% { transform: scale(1); } }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(76, 175, 80, 0.4); } 70% { box-shadow: 0 0 0 10px rgba(76, 175, 80, 0); } 100% { box-shadow: 0 0 0 0 rgba(76, 175, 80, 0); } }
+    </style>
+</head>
+<body>
+
+    <div id="overlay-inicio" onclick="liberarSom()">
+        <h1>JUKEBOX SYSTEM 🎵</h1>
+        <button class="btn-start">CLIQUE PARA INICIAR</button>
+    </div>
+
+    <div id="player-container"><div id="player"></div></div>
+
+    <div id="sidebar">
+        <div id="tocando-agora">
+            <h2 style="margin:0; font-size:0.7em; color:#aaa; text-transform: uppercase;">Tocando Agora:</h2>
+            <div id="titulo-atual" style="font-size:1.1em; font-weight:bold; margin-top: 5px;">...</div>
+        </div>
+
+        <h3 style="color: #ffd700;">Fila VIP</h3>
+        <div id="lista-vip"></div>
+
+        <h3 style="color: #fff;">Fila Geral</h3>
+        <div id="lista-comum"></div>
+    </div>
+
+    <script src="https://www.youtube.com/iframe_api"></script>
+    <script>
+        let player;
+        let filas = { vip: [], comum: [] };
+        let estouTocandoVip = false;
+        const socket = io();
+
+        function onYouTubeIframeAPIReady() {
+            player = new YT.Player('player', {
+                height: '100%', width: '100%',
+                videoId: 'dQw4w9WgXcQ', 
+                playerVars: { 'autoplay': 1, 'controls': 1, 'mute': 1 },
+                events: { 'onStateChange': aoMudarEstado }
+            });
+        }
+
+        function liberarSom() {
+            if (player && player.unMute) {
+                player.unMute(); player.setVolume(100); player.playVideo();
+                document.getElementById('overlay-inicio').style.display = 'none';
+            }
+        }
+
+        function aoMudarEstado(event) {
+            if (event.data === YT.PlayerState.ENDED) tocarProxima();
+        }
+
+        function tocarProxima() {
+            let proxima = null;
+            let ehVip = false;
+
+            if (filas.vip.length > 0) { proxima = filas.vip[0]; ehVip = true; } 
+            else if (filas.comum.length > 0) { proxima = filas.comum[0]; ehVip = false; }
+
+            if (proxima) {
+                const divTitulo = document.getElementById('titulo-atual');
+                const divBox = document.getElementById('tocando-agora');
+                divBox.style.display = 'block';
+                divTitulo.innerText = proxima.titulo;
+
+                if(ehVip) {
+                    divTitulo.style.color = "#ffd700"; divTitulo.innerText += " (👑 VIP)";
+                    divBox.style.borderLeft = "5px solid #ffd700";
+                } else {
+                    divTitulo.style.color = "#fff";
+                    divBox.style.borderLeft = "5px solid #4caf50";
+                }
+
+                estouTocandoVip = ehVip;
+                player.loadVideoById(proxima.video_id);
+                socket.emit('tocar_proxima_da_fila');
+                socket.emit('aviso_tocando_agora', proxima.titulo);
+            }
+        }
+
+        socket.on('atualizar_filas', (dados) => {
+            filas = dados;
+            renderizarListas();
+
+            if (dados.novo_pedido_vip === true && estouTocandoVip === false) {
+                console.log("🛑 Interrompendo música comum para tocar VIP!");
+                tocarProxima();
+            } else if (player && player.getPlayerState) {
+                const est = player.getPlayerState();
+                if ((est === -1 || est === 0 || est === 5) && (filas.vip.length > 0 || filas.comum.length > 0)) {
+                    tocarProxima();
+                }
+            }
+        });
+
+        function renderizarListas() {
+            const divVip = document.getElementById('lista-vip');
+            const divComum = document.getElementById('lista-comum');
+            divVip.innerHTML = ""; divComum.innerHTML = "";
+            filas.vip.forEach(m => divVip.innerHTML += `<div class="musica-item item-vip">${m.titulo}</div>`);
+            filas.comum.forEach(m => divComum.innerHTML += `<div class="musica-item item-comum">${m.titulo}</div>`);
+        }
+
+        socket.on('admin_forcar_pular', () => tocarProxima());
+        socket.on('admin_play_pause', () => {
+            if(player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo();
+        });
+    </script>
+</body>
+</html>
